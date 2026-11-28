@@ -137,12 +137,16 @@ async function teeStream(
     for (;;) {
       const { done, value } = await reader.read();
       if (done || capture.cancelled) break;
-      const chunk = decoder.decode(value, { stream: true });
-      if (chunk && !relay(chunk)) {
-        capture.cancelled = true;
-        post({ kind: 'error', reqId, message: 'capture limit exceeded' });
-        await cancelReader(reader);
-        return;
+      // Decode bounded slices so even a large incoming byte chunk cannot
+      // allocate an equally large decoded string before the capture budget runs.
+      for (let offset = 0; offset < value.byteLength; offset += LIMITS.chunk) {
+        const chunk = decoder.decode(value.subarray(offset, offset + LIMITS.chunk), { stream: true });
+        if (chunk && !relay(chunk)) {
+          capture.cancelled = true;
+          post({ kind: 'error', reqId, message: 'capture limit exceeded' });
+          void cancelReader(reader).catch(() => {});
+          return;
+        }
       }
     }
     if (capture.cancelled) return;
