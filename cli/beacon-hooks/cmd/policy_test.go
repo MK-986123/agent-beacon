@@ -9,6 +9,7 @@ import (
 
 	"github.com/asymptote-labs/agent-beacon/cli/beacon-hooks/internal/policy"
 	"github.com/asymptote-labs/agent-beacon/pkg/asymptoteobserve/activesession"
+	"github.com/asymptote-labs/agent-beacon/pkg/asymptoteobserve/policycontract"
 )
 
 // The provider script is written once per test binary and reused: on macOS the first exec of a
@@ -73,6 +74,40 @@ func assertDenialEvent(t *testing.T, logPath string) {
 	approval, ok := event["approval"].(map[string]interface{})
 	if !ok || approval["decision"] != "deny" {
 		t.Fatalf("approval = %#v, want decision=deny", event["approval"])
+	}
+}
+
+func TestIncompletePolicyCandidateIsExplicit(t *testing.T) {
+	event := incompletePolicyCandidate().event()
+	marker, ok := event.Raw["beacon_hook_payload"].(map[string]interface{})
+	if !ok || marker["incomplete"] != true || marker["reason"] != "size_limit" {
+		t.Fatalf("incomplete candidate marker = %#v", event.Raw)
+	}
+}
+
+func TestRejectedPolicyPayloadUsesProviderDecision(t *testing.T) {
+	for _, phase := range []policycontract.Phase{policycontract.PhasePreTool, policycontract.PhasePermissionRequest} {
+		t.Run(string(phase), func(t *testing.T) {
+			logPath := setupPolicyTest(t, "cursor", `{"decision":"deny","reason":"incomplete request"}`)
+			denial := handleRejectedPolicyPayload(errHookPayloadTooLarge, phase)
+			if denial == nil || denial.response["permission"] != "deny" {
+				t.Fatalf("provider denial not honored: %#v", denial)
+			}
+			if event := lastEndpointEvent(t, logPath); event["event"].(map[string]interface{})["action"] != "approval.denied" {
+				t.Fatalf("missing denial diagnostic: %#v", event)
+			}
+		})
+	}
+}
+
+func TestRejectedPolicyPayloadPreservesProviderFailOpen(t *testing.T) {
+	for _, response := range []string{`{"decision":"allow"}`, `invalid response`} {
+		t.Run(response, func(t *testing.T) {
+			setupPolicyTest(t, "cursor", response)
+			if denial := handleRejectedPolicyPayload(errHookPayloadTooLarge, policycontract.PhasePreTool); denial != nil {
+				t.Fatalf("unexpected denial for provider response: %#v", denial)
+			}
+		})
 	}
 }
 

@@ -22,6 +22,10 @@ func init() {
 func runPermissionRequest(cmd *cobra.Command, args []string) {
 	input, err := readStdinJSON()
 	if err != nil {
+		if denial := handleRejectedPolicyPayload(err, policycontract.PhasePermissionRequest); denial != nil {
+			denial.emit()
+			return
+		}
 		// No runtime gets an answer on a payload Beacon could not read, Devin CLI included. A hook
 		// that cannot say what is being asked has no business answering it, and the empty object
 		// leaves the runtime's own prompt in charge.

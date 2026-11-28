@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +18,8 @@ import (
 // serializers use the same ceiling, while direct runtime hooks are rejected here before a JSON
 // object graph or diff can be allocated from an oversized body.
 const maxHookPayloadBytes = 512 << 10
+
+var errHookPayloadTooLarge = errors.New("hook payload exceeds size limit")
 
 // declaredPlatform is the --platform value this hook was invoked with, which names the runtime
 // whose configuration holds the hook entry. readStdinJSON may then switch platformFlag to the
@@ -37,7 +40,7 @@ func readStdinJSON() (map[string]interface{}, error) {
 	var input map[string]interface{}
 	data, err := io.ReadAll(io.LimitReader(os.Stdin, maxHookPayloadBytes+1))
 	if err == nil && len(data) > maxHookPayloadBytes {
-		err = fmt.Errorf("hook payload exceeds %d bytes", maxHookPayloadBytes)
+		err = fmt.Errorf("%w (%d bytes)", errHookPayloadTooLarge, maxHookPayloadBytes)
 	}
 	if err == nil {
 		decoder := json.NewDecoder(bytes.NewReader(data))
