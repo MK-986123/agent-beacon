@@ -140,6 +140,17 @@ func TestPreToolPolicyAllowIsNotTranslatedIntoAnApproval(t *testing.T) {
 	}
 }
 
+func TestUnreadableClaudeConfiguredPreToolDoesNotEmitRuntimeSpecificResponse(t *testing.T) {
+	setupHookConfigDirs(t)
+	previous := platformFlag
+	t.Cleanup(func() { platformFlag = previous })
+	platformFlag = "claude"
+	out := runHookWithRawInput(t, runPreTool, []byte("{"))
+	if len(bytes.TrimSpace(out)) != 0 {
+		t.Fatalf("unreadable hook wrote %q, want silence", out)
+	}
+}
+
 func responseCarriesAllow(response map[string]interface{}) bool {
 	for _, value := range response {
 		if s, ok := value.(string); ok && (s == "allow" || s == "approve") {

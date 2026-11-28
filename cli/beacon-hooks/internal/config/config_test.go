@@ -33,18 +33,27 @@ func TestGetStateDir(t *testing.T) {
 }
 
 func TestRotateLogIfNeededForPlatformArchivesExistingLog(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "cursor")
 	oldCursorDir := CursorDir
 	CursorDir = dir
 	t.Cleanup(func() {
 		CursorDir = oldCursorDir
 	})
-	logFile := GetLogFile("cursor")
-	if err := os.WriteFile(logFile, []byte("old log"), 0644); err != nil {
-		t.Fatalf("write hook log: %v", err)
+	if err := EnsureStateDir("cursor"); err != nil {
+		t.Fatal(err)
 	}
-	if err := os.WriteFile(logFile+".1", []byte("older log"), 0644); err != nil {
-		t.Fatalf("write hook archive: %v", err)
+	logFile := GetLogFile("cursor")
+	for path, text := range map[string]string{logFile: "old log", logFile + ".1": "older log"} {
+		f, unlock, err := OpenDiagnosticFile("cursor", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.WriteString(text)
+		f.Close()
+		unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := os.Truncate(logFile, LogMaxSizeBytes+1); err != nil {
 		t.Fatalf("inflate hook log: %v", err)

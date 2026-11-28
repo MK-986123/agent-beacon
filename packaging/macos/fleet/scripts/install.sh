@@ -1,8 +1,13 @@
 #!/bin/sh
 set -eu
 
+if [ -n "${7:-}" ]; then
+  echo "beacon: leave the Splunk token argument empty; use protected settings or inherited fd 3" >&2
+  exit 2
+fi
+
 # Fleet's install wrapper: positional arguments ($1 harnesses, $2/$3 OTLP gRPC/HTTP ports, $4
-# collector, $5 no-start, $6-$12 Splunk HEC endpoint, token, index, source, sourcetype,
+# collector, $5 no-start, $6-$12 Splunk HEC endpoint, reserved, index, source, sourcetype,
 # insecure-skip-verify, CA file) become the BEACON_* variables install-endpoint.sh reads.
 #
 # Only values this wrapper was actually given are passed on. install-endpoint.sh applies the defaults
@@ -27,7 +32,6 @@ beacon_fleet_arg BEACON_OTLP_HTTP_PORT "${3:-}"
 beacon_fleet_arg BEACON_COLLECTOR "${4:-}"
 beacon_fleet_arg BEACON_NO_START "${5:-}"
 beacon_fleet_arg BEACON_SPLUNK_HEC_ENDPOINT "${6:-}"
-beacon_fleet_arg BEACON_SPLUNK_HEC_TOKEN "${7:-}"
 beacon_fleet_arg BEACON_SPLUNK_INDEX "${8:-}"
 beacon_fleet_arg BEACON_SPLUNK_SOURCE "${9:-}"
 beacon_fleet_arg BEACON_SPLUNK_SOURCETYPE "${10:-}"

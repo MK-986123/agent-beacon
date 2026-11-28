@@ -36,7 +36,16 @@ var cursorPreToolResponse = map[string]interface{}{"permission": "allow"}
 func runPreTool(cmd *cobra.Command, args []string) {
 	input, err := readStdinJSON()
 	if err != nil {
-		writePreToolResponse()
+		if denial := handleRejectedPolicyPayload(err, policycontract.PhasePreTool); denial != nil {
+			denial.emit()
+			return
+		}
+		// A Claude-configured hook may have been invoked by Cursor. On an
+		// unreadable payload its actual runtime is unknown; silence leaves the
+		// native runtime in charge without emitting an incompatible response.
+		if declaredPlatform != "claude" {
+			writePreToolResponse()
+		}
 		return
 	}
 

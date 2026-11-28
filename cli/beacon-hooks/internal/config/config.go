@@ -2,10 +2,20 @@ package config
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/asymptote-labs/agent-beacon/pkg/asymptoteobserve/filelock"
+)
+
+const (
+	// HookDirMode and HookFileMode keep per-user hook diagnostics and state private. They are
+	// exported so every hook writer uses the same contract.
+	HookDirMode  os.FileMode = 0o700
+	HookFileMode os.FileMode = 0o600
 )
 
 // Directories
@@ -142,13 +152,35 @@ func GetSessionLogFile(platform, sessionID string) string {
 
 // EnsureSessionLogDir creates the session logs directory if it doesn't exist
 func EnsureSessionLogDir(platform string) error {
-	return mkdirInHome(GetSessionLogDir(platform))
+	if err := EnsureStateDir(platform); err != nil {
+		return err
+	}
+	if err := mkdirInHome(GetSessionLogDir(platform)); err != nil {
+		return err
+	}
+	return nil
 }
 
 // RotateLogIfNeededForPlatform rotates the platform-specific log file if it exceeds LogMaxSizeBytes.
 func RotateLogIfNeededForPlatform(platform string) bool {
+	if err := EnsureStateDir(platform); err != nil {
+		return false
+	}
 	logFile := GetLogFile(platform)
-	info, err := os.Stat(logFile)
+	unlock, err := lockDiagnostics(GetStateDir(platform))
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	if err := migrateDiagnosticFile(logFile); err != nil {
+		return false
+	}
+	f, err := OpenPrivateFile(logFile, os.O_RDONLY)
+	if err != nil {
+		return false
+	}
+	info, err := f.Stat()
+	_ = f.Close()
 	if err != nil {
 		return false
 	}
@@ -203,7 +235,12 @@ func removeOverflowArchives(path string, archives int) error {
 
 // EnsureStateDir ensures the state directory for the given platform exists
 func EnsureStateDir(platform string) error {
-	return mkdirInHome(GetStateDir(platform))
+	dir := GetStateDir(platform)
+	if err := mkdirInHome(dir); err != nil {
+		return err
+	}
+	settlePlatformFiles(dir)
+	return nil
 }
 
 // mkdirInHome creates dir, which lies under ~/.beacon, but never the home directory itself. A
@@ -217,5 +254,133 @@ func mkdirInHome(dir string) error {
 	if _, err := os.Stat(filepath.Dir(BeaconDir)); err != nil {
 		return err
 	}
-	return os.MkdirAll(dir, 0755)
+	for _, path := range privateDirChain(dir) {
+		if err := ensurePrivateDir(path); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// privateDirChain returns every hook-owned directory from ~/.beacon through dir. Tests replace a
+// platform directory with a temporary directory outside BeaconDir; in that case only that exact
+// directory is managed.
+func privateDirChain(dir string) []string {
+	base := filepath.Clean(BeaconDir)
+	target := filepath.Clean(dir)
+	rel, err := filepath.Rel(base, target)
+	if err != nil || rel == ".." || filepath.IsAbs(rel) || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return []string{target}
+	}
+	paths := []string{base}
+	if rel == "." {
+		return paths
+	}
+	current := base
+	for _, part := range strings.Split(rel, string(filepath.Separator)) {
+		current = filepath.Join(current, part)
+		paths = append(paths, current)
+	}
+	return paths
+}
+
+// ReadPrivateFile reads a hook state file through the same no-link, owner-only boundary used by
+// writers.
+func ReadPrivateFile(path string) ([]byte, error) {
+	f, err := OpenPrivateFile(path, os.O_RDONLY)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(f)
+}
+
+func settlePrivateFile(path string) {
+	f, err := OpenPrivateFile(path, os.O_RDONLY)
+	if err == nil {
+		_ = f.Close()
+	}
+}
+
+// lockDiagnostics serializes opening, migrating, and rotating diagnostic files across hooks.
+// A stable sibling lock is used because migration replaces the live log inode.
+func lockDiagnostics(dir string) (func(), error) {
+	f, err := OpenPrivateFile(filepath.Join(dir, ".diagnostics.lock"), os.O_CREATE|os.O_RDWR)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := filelock.Exclusive(f)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = lock.Release()
+		_ = f.Close()
+	}, nil
+}
+
+// OpenDiagnosticFile holds the platform's stable lock until the caller closes its writer.
+func OpenDiagnosticFile(platform, path string) (*os.File, func(), error) {
+	unlock, err := lockDiagnostics(GetStateDir(platform))
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := migrateDiagnosticFile(path); err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	f, err := OpenPrivateFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY)
+	if err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	return f, unlock, nil
+}
+
+// settlePlatformFiles tightens files left by older hook releases. Unsafe or foreign entries are
+// left untouched; the normal open path will refuse them if a hook later tries to use one.
+func settlePlatformFiles(dir string) {
+	for _, name := range []string{"state.json", "state.json.lock"} {
+		settlePrivateFile(filepath.Join(dir, name))
+	}
+	unlock, err := lockDiagnostics(dir)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	_ = migrateDiagnosticFile(filepath.Join(dir, "hooks.log"))
+	entries, err := os.ReadDir(dir)
+	if err == nil {
+		const prefix = "hooks.log."
+		for _, entry := range entries {
+			suffix, ok := strings.CutPrefix(entry.Name(), prefix)
+			if !ok {
+				continue
+			}
+			if index, err := strconv.Atoi(suffix); err == nil && index > 0 {
+				_ = migrateDiagnosticFile(filepath.Join(dir, entry.Name()))
+			}
+		}
+	}
+	settleSessionLogs(filepath.Join(dir, "logs"))
+}
+
+func settleSessionLogs(dir string) {
+	info, err := os.Lstat(dir)
+	if os.IsNotExist(err) {
+		return
+	}
+	if err != nil || !info.IsDir() || ensurePrivateDir(dir) != nil {
+		return
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".log") {
+			_ = migrateDiagnosticFile(filepath.Join(dir, entry.Name()))
+		}
+	}
 }

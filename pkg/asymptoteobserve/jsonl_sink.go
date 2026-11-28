@@ -12,14 +12,20 @@ import (
 // ErrSinkPathRequired is returned when a JSONL sink has no output path.
 var ErrSinkPathRequired = errors.New("sink path is required")
 
-// JSONLSink writes canonical Beacon events to a local JSONL file.
+// ErrSinkFileNotPrivate requires the operator to replace a previously shared destination.
+var ErrSinkFileNotPrivate = errors.New("JSONL sink file is not private; replace it with a fresh private file before writing")
+
+// JSONLSink writes sanitized canonical Beacon events to an owner-only local JSONL file.
 type JSONLSink struct {
 	path string
 	mu   sync.Mutex
 }
 
 // NewJSONLSink creates a local, non-rotating JSONL sink for canonical
-// Beacon events. It performs no network I/O.
+// Beacon events. On POSIX, newly created parents use mode 0700 and private files
+// use mode 0600. On Windows, destination files use a protected account-only ACL.
+// Previously shared destinations are refused without modifying their contents.
+// It performs no network I/O.
 func NewJSONLSink(path string) *JSONLSink {
 	return &JSONLSink{path: path}
 }
@@ -37,10 +43,10 @@ func (s *JSONLSink) WriteBatch(ctx context.Context, events []Event) (err error) 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if err := os.MkdirAll(filepath.Dir(s.path), 0755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(s.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+	f, err := openJSONLSinkFile(s.path)
 	if err != nil {
 		return err
 	}
@@ -53,10 +59,31 @@ func (s *JSONLSink) WriteBatch(ctx context.Context, events []Event) (err error) 
 			}
 		}
 	}()
+	// Tightening a previously shared inode cannot revoke existing readers. Refuse
+	// it before writing; the operator can archive it and create a fresh file.
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || (os.PathSeparator == '/' && info.Mode().Perm()&0o077 != 0) {
+		return ErrSinkFileNotPrivate
+	}
+	if os.PathSeparator == '/' {
+		if err := f.Chmod(0o600); err != nil {
+			return err
+		}
+	}
 
-	encoder := json.NewEncoder(f)
 	for _, event := range events {
-		if err := encoder.Encode(event); err != nil {
+		line, err := json.Marshal(prepareEventForSink(event, DefaultMaxEventBytes))
+		if err != nil {
+			return err
+		}
+		line, err = FitEventLine(line, DefaultMaxEventBytes, nil)
+		if err != nil {
+			return err
+		}
+		if _, err := f.Write(append(line, '\n')); err != nil {
 			return err
 		}
 	}

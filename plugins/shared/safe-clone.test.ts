@@ -3,7 +3,15 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os"
 import { join, relative } from "node:path"
 
-import { safeClone as canonicalSafeClone } from "./safe-clone.ts"
+import {
+  maxPayloadArrayItems,
+  maxPayloadNodes,
+  maxPayloadObjectEntries,
+  maxPayloadSerializedBytes,
+  maxPayloadStringCodeUnits,
+  payloadLimitMessage,
+  safeClone as canonicalSafeClone,
+} from "./safe-clone.ts"
 import {
   beginMarker,
   canonicalBlock,
@@ -261,17 +269,37 @@ describe.each(implementations)("%s", (_name, safeClone) => {
   })
 
   describe("size", () => {
-    test("pass a wide or long payload through whole; size caps live in beacon-hooks", () => {
-      const wide = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`k${i}`, i]))
-      const long = "x".repeat(1 << 20)
-      const out = safeClone({ wide, long, list: Array.from({ length: 5000 }, (_, i) => i) }) as {
-        wide: object
-        long: string
-        list: unknown[]
+    test("reject arrays and objects beyond their first-boundary limits", () => {
+      const wide = Object.fromEntries(Array.from({ length: maxPayloadObjectEntries + 1 }, (_, i) => [`k${i}`, i]))
+      const list = Array.from({ length: maxPayloadArrayItems + 1 }, (_, i) => i)
+      for (const value of [wide, list]) {
+        expect(() => safeClone(value)).toThrow(payloadLimitMessage)
       }
-      expect(Object.keys(out.wide).length).toBe(5000)
-      expect(out.long.length).toBe(1 << 20)
-      expect(out.list.length).toBe(5000)
+    })
+
+    test("truncate a large text field and keep its surrounding metadata", () => {
+      const value = { session_id: "session-1", output: "x".repeat(maxPayloadStringCodeUnits + 1), call_id: "call-1" }
+      const result = safeClone(value) as typeof value
+      expect(result.session_id).toBe(value.session_id)
+      expect(result.call_id).toBe(value.call_id)
+      expect(result.output.endsWith("[Beacon: truncated]")).toBe(true)
+      expect(result.output.length).toBe(maxPayloadStringCodeUnits)
+    })
+
+    test("reject aggregate node and serialized-byte budgets", () => {
+      const nodes = Object.fromEntries(
+        Array.from({ length: maxPayloadObjectEntries }, (_, i) => [`k${i}`, [i, i, i, i]]),
+      )
+      expect(maxPayloadObjectEntries * 5).toBeGreaterThan(maxPayloadNodes)
+      expect(() => safeClone(nodes)).toThrow(payloadLimitMessage)
+      expect(() => safeClone({ a: "x".repeat(50_000), b: "y".repeat(50_000) })).toThrow(payloadLimitMessage)
+    })
+
+    test("keep an ordinary payload unchanged within every budget", () => {
+      const value = { type: "tool.execute.after", output: "ok", list: Array.from({ length: 100 }, (_, i) => i) }
+      const out = safeClone(value)
+      expect(out).toEqual(value)
+      expect(Buffer.byteLength(JSON.stringify(out))).toBeLessThanOrEqual(maxPayloadSerializedBytes)
     })
   })
 

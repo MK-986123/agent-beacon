@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -79,7 +80,33 @@ func enforcePolicy(logger *logging.Logger, input map[string]interface{}, session
 	if !policy.Enabled() || duplicateCursorRun {
 		return nil
 	}
-	candidate := newPolicyCandidate(input, sessionID)
+	return evaluatePolicyCandidate(logger, input, newPolicyCandidate(input, sessionID), phase)
+}
+
+// handleRejectedPolicyPayload records only a bounded diagnostic and, for a size-limit
+// rejection, asks the provider to evaluate an explicitly incomplete event. Its existing
+// failure behavior is unchanged, and no partial tool data is presented as complete.
+func handleRejectedPolicyPayload(err error, phase policycontract.Phase) *policyDenial {
+	if !errors.Is(err, errHookPayloadTooLarge) {
+		return nil
+	}
+	logger := newHookLogger(string(phase), platformFlag, "")
+	logger.Warn("Hook payload rejected at transport boundary", "reason", "size limit", "max_bytes", maxHookPayloadBytes)
+	if !policy.Enabled() {
+		return nil
+	}
+	return evaluatePolicyCandidate(logger, nil, incompletePolicyCandidate(), phase)
+}
+
+func incompletePolicyCandidate() policyCandidate {
+	return policyCandidate{action: "tool.invoked", category: "tool", fields: map[string]interface{}{
+		"raw": map[string]interface{}{"beacon_hook_payload": map[string]interface{}{
+			"incomplete": true, "reason": "size_limit", "max_bytes": maxHookPayloadBytes,
+		}},
+	}}
+}
+
+func evaluatePolicyCandidate(logger *logging.Logger, input map[string]interface{}, candidate policyCandidate, phase policycontract.Phase) *policyDenial {
 	resp := policy.Evaluate(context.Background(), policy.Request{
 		Phase:    phase,
 		Platform: platformFlag,

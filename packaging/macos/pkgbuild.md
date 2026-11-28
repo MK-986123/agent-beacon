@@ -117,22 +117,24 @@ Upload the generated `.pkg` to Jamf Pro and create a Policy scoped to a pilot
 Smart Group. For default deployment, no script parameters are required.
 
 Use these optional Jamf policy parameters when calling
-`/opt/beacon/jamf/scripts/install.sh` or `repair.sh`:
+`/opt/beacon/jamf/scripts/install.sh`:
 
 ```text
 Parameter 4: harnesses, default claude,codex
 Parameter 5: OTLP gRPC port, default 4317
 Parameter 6: OTLP HTTP port, default 4318
-Parameter 8: collector path, default /opt/beacon/bin/beacon-otelcol
-Parameter 9: no-start flag for install.sh only
-Parameter 10: Splunk HEC endpoint for install.sh only
-Parameter 11: Splunk HEC token for install.sh only
-Parameter 12: Splunk index for install.sh only
-Parameter 13: Splunk source for install.sh only
-Parameter 14: Splunk sourcetype for install.sh only
-Parameter 15: Splunk insecure TLS skip verify for install.sh only
-Parameter 16: Splunk CA file for install.sh only
+Parameter 7: collector path, default /opt/beacon/bin/beacon-otelcol
+Parameter 8: no-start flag for install.sh only
+Parameter 9: Splunk HEC endpoint for install.sh only
+Parameter 10: reserved; never pass the Splunk token in argv
+Parameter 11: Splunk index for install.sh only
+Parameter 12: Splunk source for install.sh only
+Parameter 13: Splunk sourcetype for install.sh only
+Parameter 14: Splunk insecure TLS skip verify for install.sh only
+Parameter 15: Splunk CA file for install.sh only
 ```
+
+For Jamf repair, parameter 8 is reserved. For both scripts, use protected administrator settings or an inherited descriptor 3 with `BEACON_SPLUNK_HEC_TOKEN_FD=3` for the token.
 
 Gemini CLI telemetry is opt-in. Include `gemini` in the harness parameter, for
 example `claude,codex,gemini`, when the package deployment should manage Gemini

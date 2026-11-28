@@ -66,12 +66,14 @@ Build or obtain a signed and notarized Beacon macOS package, upload it to Jamf P
     | 7 | Collector path, default `/opt/beacon/bin/beacon-otelcol`. |
     | 8 | No-start flag for `install.sh` only, accepts `1`, `true`, or `yes`. |
     | 9 | Splunk HEC endpoint URL. |
-    | 10 | Splunk HEC token. |
+    | 10 | Reserved; leave empty. Never supply a token through a script parameter. |
     | 11 | Optional Splunk index. |
     | 12 | Optional Splunk source, default `beacon-endpoint-agent` when configured. |
     | 13 | Optional Splunk sourcetype, default `beacon:endpoint` when configured. |
     | 14 | Splunk TLS skip-verify flag, accepts `1`, `true`, or `yes`; use only for testing. |
     | 15 | Optional Splunk HEC CA certificate path. |
+
+    Deliver the Splunk token through protected administrator settings or an inherited descriptor 3 with `BEACON_SPLUNK_HEC_TOKEN_FD=3`. Repair parameter 8 is also reserved.
   </Step>
   <Step title="Optionally enable endpoint self-updates">
     Beacon package self-updates are off by default. To opt in during rollout,

@@ -28,6 +28,13 @@ call, using the same field names as the runtime JSONL log and the open Threat
 Rules schema (`spec/threat-rules/FIELDS.md`), so a provider can match it with the
 same rule format `beacon scan` uses.
 
+When the hook's input exceeds its transport size limit, the provider receives a
+bounded `tool.invoked` candidate with `event.raw.beacon_hook_payload.incomplete`
+set to `true`, a `reason` of `size_limit`, and `max_bytes`. Tool and session details
+are unknown; providers should deliberately choose their policy for incomplete
+candidates rather than treating missing fields as verified facts. The normal
+provider failure behavior remains unchanged.
+
 `schema.json` is the JSON Schema for the request and response objects.
 
 ## Request
