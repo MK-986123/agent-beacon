@@ -457,7 +457,10 @@ esac
 
 BEACON_BIN="$STUB_BIN" \
 STUB_LOG="$STUB_LOG" \
-"$INSTALL_SCRIPT" _ _ _ "claude" "6317" "6318" "/tmp/jamf-otelcol" "1" "https://jamf-splunk.example:8088/services/collector" "jamf-token" "jamf-index" "jamf-source" "jamf:sourcetype" "true" "/tmp/jamf-ca.pem"
+BEACON_SPLUNK_HEC_TOKEN_FD=3 \
+"$INSTALL_SCRIPT" _ _ _ "claude" "6317" "6318" "/tmp/jamf-otelcol" "1" "https://jamf-splunk.example:8088/services/collector" "" "jamf-index" "jamf-source" "jamf:sourcetype" "true" "/tmp/jamf-ca.pem" 3<<'EOF'
+jamf-token
+EOF
 
 INSTALL_ARGS="$(cat "$STUB_LOG")"
 case "$INSTALL_ARGS" in
@@ -589,7 +592,10 @@ esac
 BEACON_BIN="$STUB_BIN" \
 BEACON_INSTALL_SCRIPT="$INSTALL_SCRIPT" \
 STUB_LOG="$STUB_LOG" \
-"$ROOT_DIR/packaging/macos/fleet/scripts/install.sh" "cursor" "7317" "7318" "/tmp/fleet-otelcol" "1" "https://fleet-splunk.example:8088/services/collector" "fleet-token" "fleet-index" "fleet-source" "fleet:sourcetype" "1" "/tmp/fleet-ca.pem"
+BEACON_SPLUNK_HEC_TOKEN_FD=3 \
+"$ROOT_DIR/packaging/macos/fleet/scripts/install.sh" "cursor" "7317" "7318" "/tmp/fleet-otelcol" "1" "https://fleet-splunk.example:8088/services/collector" "" "fleet-index" "fleet-source" "fleet:sourcetype" "1" "/tmp/fleet-ca.pem" 3<<'EOF'
+fleet-token
+EOF
 
 INSTALL_ARGS="$(cat "$STUB_LOG")"
 case "$INSTALL_ARGS" in
@@ -622,6 +628,28 @@ case "$REPAIR_ARGS" in
 esac
 expect_token "$STUB_SPLUNK_TOKEN_LOG" hec-token "Fleet repair Splunk"
 expect_token "$STUB_FALCON_TOKEN_LOG" falcon-token "Fleet repair Falcon"
+
+# All wrapper entry points reject a non-empty reserved credential argument.
+for wrapper in "$INSTALL_SCRIPT" "$ROOT_DIR/packaging/macos/jamf/scripts/install.sh"; do
+  if "$wrapper" _ _ _ _ _ _ _ _ _ reserved >/dev/null 2>&1; then
+    echo "install wrapper accepted the reserved credential argument" >&2; exit 1
+  fi
+done
+if "$ROOT_DIR/packaging/macos/fleet/scripts/install.sh" _ _ _ _ _ _ reserved >/dev/null 2>&1; then
+  echo "Fleet install wrapper accepted the reserved credential argument" >&2; exit 1
+fi
+if "$REPAIR_SCRIPT" _ _ _ _ _ _ _ reserved >/dev/null 2>&1 ||
+   "$FLEET_REPAIR_SCRIPT" _ _ _ _ reserved >/dev/null 2>&1; then
+  echo "repair wrapper accepted the reserved credential argument" >&2; exit 1
+fi
+
+for wrapper in "$REPAIR_SCRIPT" "$FLEET_REPAIR_SCRIPT"; do
+  BEACON_BIN="$STUB_BIN" BEACON_COLLECTOR="/tmp/beacon-otelcol" \
+  BEACON_SPLUNK_HEC_TOKEN_FD=3 STUB_LOG="$STUB_LOG" "$wrapper" 3<<'EOF'
+fixture-token
+EOF
+  expect_token "$STUB_SPLUNK_TOKEN_LOG" fixture-token "repair inherited descriptor"
+done
 
 BEACON_BIN="$STUB_BIN" \
 BEACON_KEEP_LOGS="1" \

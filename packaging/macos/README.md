@@ -396,13 +396,15 @@ Parameter 6: OTLP HTTP port, default 4318
 Parameter 7: collector path, default /opt/beacon/bin/beacon-otelcol
 Parameter 8: no-start flag for install.sh only
 Parameter 9: Splunk HEC endpoint for install.sh only
-Parameter 10: Splunk HEC token for install.sh only
+Parameter 10: reserved; leave empty (never supply a token in argv)
 Parameter 11: Splunk index for install.sh only
 Parameter 12: Splunk source for install.sh only
 Parameter 13: Splunk sourcetype for install.sh only
 Parameter 14: Splunk insecure TLS skip verify for install.sh only
 Parameter 15: Splunk CA file for install.sh only
 ```
+
+For install or repair, deliver the Splunk HEC credential through protected administrator settings or an inherited descriptor 3 with `BEACON_SPLUNK_HEC_TOKEN_FD=3`. Do not put it in a script parameter or shell command line. Jamf repair parameter 8 is also reserved.
 
 To opt in Gemini CLI telemetry through Jamf, include `gemini` in parameter 4,
 for example `claude,codex,gemini`.
@@ -636,7 +638,7 @@ install.sh argument 3: OTLP HTTP port, default 4318
 install.sh argument 4: collector path, default /opt/beacon/bin/beacon-otelcol
 install.sh argument 5: no-start flag, accepts 1/true/yes
 install.sh argument 6: Splunk HEC endpoint
-install.sh argument 7: Splunk HEC token
+install.sh argument 7: reserved; leave empty (never supply a token in argv)
 install.sh argument 8: Splunk index
 install.sh argument 9: Splunk source
 install.sh argument 10: Splunk sourcetype
@@ -655,7 +657,7 @@ repair.sh argument 1: harnesses, default claude,codex
 repair.sh argument 2: OTLP gRPC port, default 4317
 repair.sh argument 3: OTLP HTTP port, default 4318
 repair.sh argument 4: Splunk HEC endpoint
-repair.sh argument 5: Splunk HEC token
+repair.sh argument 5: reserved; leave empty (never supply a token in argv)
 repair.sh argument 6: Splunk index
 repair.sh argument 7: Splunk source
 repair.sh argument 8: Splunk sourcetype

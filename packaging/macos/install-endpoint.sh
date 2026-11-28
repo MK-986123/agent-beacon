@@ -1,6 +1,16 @@
 #!/bin/sh
 set -eu
 
+# Positional token slots are reserved: process arguments are not a secret channel.
+if [ -n "${10:-}" ]; then
+  echo "beacon: leave the Splunk token argument empty; use protected settings or inherited fd 3" >&2
+  exit 2
+fi
+case "${BEACON_SPLUNK_HEC_TOKEN_FD:-}" in
+  ''|3) ;;
+  *) echo "beacon: BEACON_SPLUNK_HEC_TOKEN_FD must be 3" >&2; exit 2 ;;
+esac
+
 # The install settings an MDM pushes as managed preferences (com.beacon.endpoint); see
 # beacon-settings.sh beside this script (/opt/beacon/scripts in the package).
 BEACON_SCRIPTS_DIR="${BEACON_SCRIPTS_DIR:-$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)}"
@@ -12,7 +22,6 @@ BEACON_SCRIPTS_DIR="${BEACON_SCRIPTS_DIR:-$(CDPATH='' cd -- "$(dirname -- "$0")"
 [ -n "${7:-}" ] && BEACON_COLLECTOR="${BEACON_COLLECTOR:-$7}"
 [ -n "${8:-}" ] && BEACON_NO_START="${BEACON_NO_START:-$8}"
 [ -n "${9:-}" ] && BEACON_SPLUNK_HEC_ENDPOINT="${BEACON_SPLUNK_HEC_ENDPOINT:-$9}"
-[ -n "${10:-}" ] && BEACON_SPLUNK_HEC_TOKEN="${BEACON_SPLUNK_HEC_TOKEN:-${10}}"
 [ -n "${11:-}" ] && BEACON_SPLUNK_INDEX="${BEACON_SPLUNK_INDEX:-${11}}"
 [ -n "${12:-}" ] && BEACON_SPLUNK_SOURCE="${BEACON_SPLUNK_SOURCE:-${12}}"
 [ -n "${13:-}" ] && BEACON_SPLUNK_SOURCETYPE="${BEACON_SPLUNK_SOURCETYPE:-${13}}"
@@ -36,7 +45,6 @@ BEACON_OTLP_HTTP_PORT="${BEACON_OTLP_HTTP_PORT:-${6:-4318}}"
 BEACON_COLLECTOR="${BEACON_COLLECTOR:-${7:-}}"
 BEACON_NO_START="${BEACON_NO_START:-${8:-0}}"
 BEACON_SPLUNK_HEC_ENDPOINT="${BEACON_SPLUNK_HEC_ENDPOINT:-${9:-}}"
-BEACON_SPLUNK_HEC_TOKEN="${BEACON_SPLUNK_HEC_TOKEN:-${10:-}}"
 BEACON_SPLUNK_INDEX="${BEACON_SPLUNK_INDEX:-${11:-}}"
 BEACON_SPLUNK_SOURCE="${BEACON_SPLUNK_SOURCE:-${12:-}}"
 BEACON_SPLUNK_SOURCETYPE="${BEACON_SPLUNK_SOURCETYPE:-${13:-}}"
@@ -131,13 +139,15 @@ if [ -n "$BEACON_SPLUNK_HEC_ENDPOINT" ]; then
   set -- "$@" --splunk-hec-endpoint "$BEACON_SPLUNK_HEC_ENDPOINT"
 fi
 # The CLI consumes these inherited descriptors before installing; tokens never enter child argv.
-if [ -n "$BEACON_SPLUNK_HEC_TOKEN" ]; then
+if [ "${BEACON_SPLUNK_HEC_TOKEN_FD:-}" = 3 ]; then
+  set -- "$@" --splunk-hec-token-fd 3
+elif [ -n "${BEACON_SPLUNK_HEC_TOKEN:-}" ]; then
   exec 3<<EOF
 $BEACON_SPLUNK_HEC_TOKEN
 EOF
   set -- "$@" --splunk-hec-token-fd 3
 fi
-unset BEACON_SPLUNK_HEC_TOKEN
+unset BEACON_SPLUNK_HEC_TOKEN BEACON_SPLUNK_HEC_TOKEN_FD
 if [ -n "$BEACON_SPLUNK_INDEX" ]; then
   set -- "$@" --splunk-index "$BEACON_SPLUNK_INDEX"
 fi

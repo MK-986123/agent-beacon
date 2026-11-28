@@ -1,13 +1,22 @@
 #!/bin/sh
 set -eu
 
+# Positional token slots are reserved: process arguments are not a secret channel.
+if [ -n "${5:-}" ]; then
+  echo "beacon: leave the Splunk token argument empty; use protected settings or inherited fd 3" >&2
+  exit 2
+fi
+case "${BEACON_SPLUNK_HEC_TOKEN_FD:-}" in
+  ''|3) ;;
+  *) echo "beacon: BEACON_SPLUNK_HEC_TOKEN_FD must be 3" >&2; exit 2 ;;
+esac
+
 BEACON_BIN="${BEACON_BIN:-/opt/beacon/bin/beacon}"
 BEACON_COLLECTOR="${BEACON_COLLECTOR:-/opt/beacon/bin/beacon-otelcol}"
 BEACON_ENDPOINT_HARNESSES="${BEACON_ENDPOINT_HARNESSES:-${1:-claude,codex}}"
 BEACON_OTLP_GRPC_PORT="${BEACON_OTLP_GRPC_PORT:-${2:-4317}}"
 BEACON_OTLP_HTTP_PORT="${BEACON_OTLP_HTTP_PORT:-${3:-4318}}"
 BEACON_SPLUNK_HEC_ENDPOINT="${BEACON_SPLUNK_HEC_ENDPOINT:-${4:-}}"
-BEACON_SPLUNK_HEC_TOKEN="${BEACON_SPLUNK_HEC_TOKEN:-${5:-}}"
 BEACON_SPLUNK_INDEX="${BEACON_SPLUNK_INDEX:-${6:-}}"
 BEACON_SPLUNK_SOURCE="${BEACON_SPLUNK_SOURCE:-${7:-}}"
 BEACON_SPLUNK_SOURCETYPE="${BEACON_SPLUNK_SOURCETYPE:-${8:-}}"
@@ -31,13 +40,15 @@ if [ -n "$BEACON_SPLUNK_HEC_ENDPOINT" ]; then
   set -- "$@" --splunk-hec-endpoint "$BEACON_SPLUNK_HEC_ENDPOINT"
 fi
 # The CLI consumes these inherited descriptors before repairing; tokens never enter child argv.
-if [ -n "$BEACON_SPLUNK_HEC_TOKEN" ]; then
+if [ "${BEACON_SPLUNK_HEC_TOKEN_FD:-}" = 3 ]; then
+  set -- "$@" --splunk-hec-token-fd 3
+elif [ -n "${BEACON_SPLUNK_HEC_TOKEN:-}" ]; then
   exec 3<<EOF
 $BEACON_SPLUNK_HEC_TOKEN
 EOF
   set -- "$@" --splunk-hec-token-fd 3
 fi
-unset BEACON_SPLUNK_HEC_TOKEN
+unset BEACON_SPLUNK_HEC_TOKEN BEACON_SPLUNK_HEC_TOKEN_FD
 if [ -n "$BEACON_SPLUNK_INDEX" ]; then
   set -- "$@" --splunk-index "$BEACON_SPLUNK_INDEX"
 fi
