@@ -208,6 +208,21 @@ func sortedNames(m map[string]yaml.Node) []string {
 	return names
 }
 
+// isJSONLArchive reports whether candidate is in the numbered archive namespace
+// associated with live, regardless of the current retention count.
+func isJSONLArchive(candidate, live string) bool {
+	suffix, ok := strings.CutPrefix(candidate, live+".")
+	if !ok || suffix == "" || suffix[0] == '0' {
+		return false
+	}
+	for _, digit := range suffix {
+		if digit < '0' || digit > '9' {
+			return false
+		}
+	}
+	return true
+}
+
 // routes builds every output: a sink of the type its entry names, fed the record kinds it lists
 // (every kind when it lists none). An entry with only a jsonl path is a jsonl output. A route is
 // named by the entry's name, a jsonl output by its path, and anything else by type and position,
@@ -246,6 +261,11 @@ func (cfg *config) routes(env Env) ([]pipeline.Route, error) {
 			}
 			if j, dup := files[path]; dup {
 				return fail(fmt.Errorf("outputs[%d]: %s is also outputs[%d]'s file; give each jsonl output a file of its own (one output can take several kinds)", i, head.JSONL, j))
+			}
+			for other, j := range files {
+				if isJSONLArchive(path, other) || isJSONLArchive(other, path) {
+					return fail(fmt.Errorf("outputs[%d]: %s overlaps outputs[%d]'s JSONL archive namespace", i, head.JSONL, j))
+				}
 			}
 			files[path] = i
 		}

@@ -56,6 +56,16 @@ func TestDefaultConfigBoundsEveryJSONLOutput(t *testing.T) {
 	}
 }
 
+func TestOutputsDoNotShareArchiveNamespace(t *testing.T) {
+	dir := t.TempDir()
+	for _, names := range [][2]string{{"a.jsonl", "a.jsonl.1"}, {"a.jsonl.1000", "a.jsonl"}} {
+		cfg := parse(t, "gateways: [{type: litellm}]\noutputs:\n  - {jsonl: "+filepath.Join(dir, names[0])+"}\n  - {jsonl: "+filepath.Join(dir, names[1])+"}\n")
+		if _, err := cfg.routes(env); err == nil || !strings.Contains(err.Error(), "archive namespace") {
+			t.Errorf("routes = %v, want archive overlap refused", err)
+		}
+	}
+}
+
 // Two jsonl outputs may not write one file, however the path is spelled.
 func TestOutputsShareNoFile(t *testing.T) {
 	dir := t.TempDir()
