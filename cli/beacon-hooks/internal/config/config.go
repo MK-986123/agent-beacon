@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/asymptote-labs/agent-beacon/pkg/asymptoteobserve/filelock"
 )
 
 const (
@@ -156,7 +158,6 @@ func EnsureSessionLogDir(platform string) error {
 	if err := mkdirInHome(GetSessionLogDir(platform)); err != nil {
 		return err
 	}
-	settleSessionLogs(GetSessionLogDir(platform))
 	return nil
 }
 
@@ -166,6 +167,14 @@ func RotateLogIfNeededForPlatform(platform string) bool {
 		return false
 	}
 	logFile := GetLogFile(platform)
+	unlock, err := lockDiagnostics(GetStateDir(platform))
+	if err != nil {
+		return false
+	}
+	defer unlock()
+	if err := migrateDiagnosticFile(logFile); err != nil {
+		return false
+	}
 	f, err := OpenPrivateFile(logFile, os.O_RDONLY)
 	if err != nil {
 		return false
@@ -364,12 +373,105 @@ func settlePrivateFile(path string) {
 	}
 }
 
+// lockDiagnostics serializes opening, migrating, and rotating diagnostic files across hooks.
+// A stable sibling lock is used because migration replaces the live log inode.
+func lockDiagnostics(dir string) (func(), error) {
+	f, err := OpenPrivateFile(filepath.Join(dir, ".diagnostics.lock"), os.O_CREATE|os.O_RDWR)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := filelock.Exclusive(f)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() {
+		_ = lock.Release()
+		_ = f.Close()
+	}, nil
+}
+
+// OpenDiagnosticFile holds the platform's stable lock until the caller closes its writer.
+func OpenDiagnosticFile(platform, path string) (*os.File, func(), error) {
+	unlock, err := lockDiagnostics(GetStateDir(platform))
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := migrateDiagnosticFile(path); err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	f, err := OpenPrivateFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY)
+	if err != nil {
+		unlock()
+		return nil, nil, err
+	}
+	return f, unlock, nil
+}
+
+// migrateDiagnosticFile replaces a previously shared POSIX log with a fresh private inode,
+// retaining existing records without allowing an old open reader to see future diagnostics.
+// Call only while holding lockDiagnostics. The old inode is never appended to or chmodded here.
+func migrateDiagnosticFile(path string) error {
+	named, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !named.Mode().IsRegular() || !ownedByCurrentUser(named) || linkedElsewhere(named) {
+		return fmt.Errorf("hook diagnostic %s is not an owner-controlled regular file", path)
+	}
+	if os.PathSeparator != '/' || named.Mode().Perm()&0o077 == 0 {
+		return nil
+	}
+	old, err := os.OpenFile(path, os.O_RDONLY|privateOpenFlags(), 0)
+	if err != nil {
+		return err
+	}
+	defer old.Close()
+	opened, err := old.Stat()
+	if err != nil || !os.SameFile(named, opened) || !ownedByCurrentUser(opened) || linkedElsewhere(opened) {
+		return fmt.Errorf("hook diagnostic %s changed while opening", path)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".diagnostic-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	if _, err := io.Copy(tmp, old); err != nil {
+		return err
+	}
+	if err := tmp.Chmod(HookFileMode); err != nil {
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	current, err := os.Lstat(path)
+	if err != nil || !os.SameFile(opened, current) || linkedElsewhere(current) {
+		return fmt.Errorf("hook diagnostic %s changed while migrating", path)
+	}
+	return os.Rename(tmp.Name(), path)
+}
+
 // settlePlatformFiles tightens files left by older hook releases. Unsafe or foreign entries are
 // left untouched; the normal open path will refuse them if a hook later tries to use one.
 func settlePlatformFiles(dir string) {
-	for _, name := range []string{"hooks.log", "state.json", "state.json.lock"} {
+	for _, name := range []string{"state.json", "state.json.lock"} {
 		settlePrivateFile(filepath.Join(dir, name))
 	}
+	unlock, err := lockDiagnostics(dir)
+	if err != nil {
+		return
+	}
+	defer unlock()
+	_ = migrateDiagnosticFile(filepath.Join(dir, "hooks.log"))
 	entries, err := os.ReadDir(dir)
 	if err == nil {
 		const prefix = "hooks.log."
@@ -379,7 +481,7 @@ func settlePlatformFiles(dir string) {
 				continue
 			}
 			if index, err := strconv.Atoi(suffix); err == nil && index > 0 {
-				settlePrivateFile(filepath.Join(dir, entry.Name()))
+				_ = migrateDiagnosticFile(filepath.Join(dir, entry.Name()))
 			}
 		}
 	}
@@ -400,7 +502,7 @@ func settleSessionLogs(dir string) {
 	}
 	for _, entry := range entries {
 		if strings.HasSuffix(entry.Name(), ".log") {
-			settlePrivateFile(filepath.Join(dir, entry.Name()))
+			_ = migrateDiagnosticFile(filepath.Join(dir, entry.Name()))
 		}
 	}
 }

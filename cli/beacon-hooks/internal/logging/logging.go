@@ -105,10 +105,11 @@ func (l *Logger) write(entry map[string]interface{}) {
 		return
 	}
 
-	f, err := config.OpenPrivateFile(l.logFile, os.O_APPEND|os.O_CREATE|os.O_WRONLY)
+	f, unlock, err := config.OpenDiagnosticFile(l.platform, l.logFile)
 	if err != nil {
 		return
 	}
+	defer unlock()
 	defer func() {
 		if cerr := f.Close(); cerr != nil {
 			fmt.Fprintf(os.Stderr, "logging: failed to close log file %s: %v\n", l.logFile, cerr)

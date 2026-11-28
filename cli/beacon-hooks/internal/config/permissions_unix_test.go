@@ -5,6 +5,8 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"syscall"
 	"testing"
 )
@@ -73,11 +75,29 @@ func TestLegacyHookFilesAreTightened(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	oldLogInodes := map[string]os.FileInfo{}
+	for _, path := range []string{paths[0], paths[1], paths[4]} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		oldLogInodes[path] = info
+	}
 	if err := EnsureStateDir("cursor"); err != nil {
 		t.Fatal(err)
 	}
 	for _, path := range paths {
 		assertMode(t, path, HookFileMode)
+	}
+	for path, old := range oldLogInodes {
+		current, err := os.Stat(path)
+		if err != nil || os.SameFile(old, current) {
+			t.Fatalf("legacy log %s was not replaced: %v", path, err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil || string(data) != "legacy\n" {
+			t.Fatalf("legacy log content changed: %q, %v", data, err)
+		}
 	}
 	if err := os.Truncate(filepath.Join(stateDir, "hooks.log"), LogMaxSizeBytes+1); err != nil {
 		t.Fatal(err)
@@ -87,6 +107,47 @@ func TestLegacyHookFilesAreTightened(t *testing.T) {
 	}
 	assertMode(t, filepath.Join(stateDir, "hooks.log.1"), HookFileMode)
 	assertMode(t, filepath.Join(stateDir, "hooks.log.2"), HookFileMode)
+}
+
+func TestConcurrentDiagnosticWritersPreserveLegacyRecords(t *testing.T) {
+	_, _ = usePrivateTestDirs(t)
+	if err := EnsureStateDir("cursor"); err != nil {
+		t.Fatal(err)
+	}
+	path := GetLogFile("cursor")
+	if err := os.WriteFile(path, []byte("legacy\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const writers = 8
+	var wg sync.WaitGroup
+	for i := 0; i < writers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := EnsureStateDir("cursor"); err != nil {
+				t.Error(err)
+				return
+			}
+			f, unlock, err := OpenDiagnosticFile("cursor", path)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer unlock()
+			defer f.Close()
+			if _, err := f.WriteString("record\n"); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != "legacy\n"+strings.Repeat("record\n", writers) {
+		t.Fatalf("unexpected diagnostic contents %q, %v", data, err)
+	}
 }
 
 func TestHookStorageDoesNotFollowLinks(t *testing.T) {
