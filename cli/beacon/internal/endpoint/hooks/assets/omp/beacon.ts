@@ -323,9 +323,14 @@ function safeClone(
     return text
   }
   if (kind === "string") {
-    if (value.length > maxPayloadStringCodeUnits) throw new RangeError(payloadLimitMessage)
-    chargePayload(budget, 2 + 6 * value.length)
-    return value
+    // Keep the surrounding tool/session metadata when a single text field is large.
+    // Keep the field within its existing per-string limit.
+    const marker = "[Beacon: truncated]"
+    const text = value.length > maxPayloadStringCodeUnits
+      ? value.slice(0, maxPayloadStringCodeUnits - marker.length) + marker
+      : value
+    chargePayload(budget, 2 + 6 * text.length)
+    return text
   }
   if (kind === "number") {
     // Every finite JavaScript number is shorter than 32 bytes in JSON; non-finite values are null.

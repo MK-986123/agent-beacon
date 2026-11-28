@@ -119,13 +119,16 @@ describe("BeaconEndpointPlugin", () => {
     expect(text?.endsWith("...[truncated by Beacon]")).toBe(true)
   })
 
-  test("drops oversized tool inputs without interrupting the runtime", async () => {
+  test("retains tool metadata while truncating large inputs", async () => {
     const hooks = await plugin()
     await expect(hooks["tool.execute.before"]!(
       { tool: "write", sessionID: "ses_1", callID: "call_large" },
       { args: { content: "x".repeat(70 * 1024) } },
     )).resolves.toBeUndefined()
-    expect(payloads).toEqual([])
+    expect(payloads).toEqual([expect.objectContaining({
+      type: "tool.execute.before", session_id: "ses_1", call_id: "call_large", tool_name: "write",
+      tool_input: expect.objectContaining({ content: expect.stringContaining("[Beacon: truncated]") }),
+    })])
   })
 
   test("prefers a completed authoritative snapshot over earlier deltas", async () => {
