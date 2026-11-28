@@ -12,6 +12,9 @@ import (
 // ErrSinkPathRequired is returned when a JSONL sink has no output path.
 var ErrSinkPathRequired = errors.New("sink path is required")
 
+// ErrSinkFileNotPrivate requires the operator to replace a previously shared destination.
+var ErrSinkFileNotPrivate = errors.New("JSONL sink file is not private; replace it with a fresh private file before writing")
+
 // JSONLSink writes sanitized canonical Beacon events to an owner-only local JSONL file.
 type JSONLSink struct {
 	path string
@@ -20,7 +23,8 @@ type JSONLSink struct {
 
 // NewJSONLSink creates a local, non-rotating JSONL sink for canonical
 // Beacon events. Newly created parent directories use mode 0700, and new or
-// pre-existing destination files are kept at mode 0600. It performs no network I/O.
+// pre-existing private destination files are kept at mode 0600. Previously shared
+// POSIX destinations are refused without modifying their contents. It performs no network I/O.
 func NewJSONLSink(path string) *JSONLSink {
 	return &JSONLSink{path: path}
 }
@@ -54,8 +58,15 @@ func (s *JSONLSink) WriteBatch(ctx context.Context, events []Event) (err error) 
 			}
 		}
 	}()
-	// Creation modes do not affect an existing file. Tighten it before appending
-	// so telemetry is never written while broader filesystem permissions remain.
+	// Tightening a previously shared inode cannot revoke existing readers. Refuse
+	// it before writing; the operator can archive it and create a fresh file.
+	info, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || (os.PathSeparator == '/' && info.Mode().Perm()&0o077 != 0) {
+		return ErrSinkFileNotPrivate
+	}
 	if err := f.Chmod(0o600); err != nil {
 		return err
 	}

@@ -44,36 +44,30 @@ func TestJSONLSinkCreatesOwnerOnlyStorage(t *testing.T) {
 	}
 }
 
-func TestJSONLSinkTightensExistingFileBeforeAppending(t *testing.T) {
+func TestJSONLSinkRefusesPreviouslySharedFile(t *testing.T) {
+	if os.PathSeparator != '/' {
+		t.Skip("POSIX permission bits")
+	}
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	existing := []byte("{\"existing\":true}\n")
 	if err := os.WriteFile(path, existing, 0o644); err != nil {
-		t.Fatalf("write existing JSONL: %v", err)
+		t.Fatal(err)
 	}
 	if err := os.Chmod(path, 0o644); err != nil {
-		t.Fatalf("set existing JSONL mode: %v", err)
+		t.Fatal(err)
 	}
-
 	sink := NewJSONLSink(path)
 	event := NewEvent(NewEventOptions{Action: "tool.invoked", Harness: HarnessInfo{Name: "cursor"}})
-	if err := sink.WriteBatch(context.Background(), []Event{event}); err != nil {
-		t.Fatalf("WriteBatch returned error: %v", err)
+	if err := sink.WriteBatch(context.Background(), []Event{event}); !errors.Is(err, ErrSinkFileNotPrivate) {
+		t.Fatalf("WriteBatch returned %v, want ErrSinkFileNotPrivate", err)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read JSONL: %v", err)
+	if err != nil || !bytes.Equal(data, existing) {
+		t.Fatalf("existing file changed: %q, %v", data, err)
 	}
-	if !bytes.HasPrefix(data, existing) {
-		t.Fatalf("existing JSONL was not preserved: %q", data)
-	}
-	if os.PathSeparator == '/' {
-		info, err := os.Stat(path)
-		if err != nil {
-			t.Fatalf("stat JSONL: %v", err)
-		}
-		if got := info.Mode().Perm(); got != 0o600 {
-			t.Fatalf("existing JSONL mode = %o, want 600", got)
-		}
+	info, err := os.Stat(path)
+	if err != nil || info.Mode().Perm() != 0o644 {
+		t.Fatalf("existing file permissions changed: %v, %v", info, err)
 	}
 }
 
