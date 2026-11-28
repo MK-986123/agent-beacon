@@ -42,7 +42,7 @@ func lockState(platform string) (unlock func()) {
 // writeStateFile replaces path through a uniquely named temporary file, so concurrent writers never
 // share one and a reader never sees a partial file.
 func writeStateFile(path string, data []byte) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), "state.json.*.tmp")
+	tmp, err := config.CreatePrivateTemp(filepath.Dir(path), "state.json.*.tmp")
 	if err != nil {
 		return err
 	}

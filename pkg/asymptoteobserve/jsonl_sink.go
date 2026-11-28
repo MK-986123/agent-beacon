@@ -22,9 +22,10 @@ type JSONLSink struct {
 }
 
 // NewJSONLSink creates a local, non-rotating JSONL sink for canonical
-// Beacon events. Newly created parent directories use mode 0700, and new or
-// pre-existing private destination files are kept at mode 0600. Previously shared
-// POSIX destinations are refused without modifying their contents. It performs no network I/O.
+// Beacon events. On POSIX, newly created parents use mode 0700 and private files
+// use mode 0600. On Windows, destination files use a protected account-only ACL.
+// Previously shared destinations are refused without modifying their contents.
+// It performs no network I/O.
 func NewJSONLSink(path string) *JSONLSink {
 	return &JSONLSink{path: path}
 }
@@ -45,7 +46,7 @@ func (s *JSONLSink) WriteBatch(ctx context.Context, events []Event) (err error) 
 	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(s.path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	f, err := openJSONLSinkFile(s.path)
 	if err != nil {
 		return err
 	}
@@ -67,8 +68,10 @@ func (s *JSONLSink) WriteBatch(ctx context.Context, events []Event) (err error) 
 	if !info.Mode().IsRegular() || (os.PathSeparator == '/' && info.Mode().Perm()&0o077 != 0) {
 		return ErrSinkFileNotPrivate
 	}
-	if err := f.Chmod(0o600); err != nil {
-		return err
+	if os.PathSeparator == '/' {
+		if err := f.Chmod(0o600); err != nil {
+			return err
+		}
 	}
 
 	for _, event := range events {

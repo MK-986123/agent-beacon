@@ -265,3 +265,7 @@ The log becomes writable by every account again at once, and hooks go back to ap
     Trust boundaries from collection to forwarding.
   </Card>
 </Columns>
+
+## Per-user diagnostic files on Windows
+
+Per-user hook diagnostics and state are separate from the system runtime log. New hook directories and files use account-only protected Windows ACLs. A previously shared diagnostic or SDK JSONL destination is not appended to: changing an existing file's ACL cannot revoke a handle that was already open. To resume writing, preserve the old records in a protected location and remove the old destination so Beacon can create a fresh protected file.
